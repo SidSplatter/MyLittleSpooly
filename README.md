@@ -82,11 +82,37 @@ journalctl -u my-little-spooly -f
 
 ## Backup (SQLite, WAL-sicher)
 
+Manueller Lauf:
+
 ```bash
 ./tools/backup_db.sh /opt/my-little-spooly/filament.db /opt/my-little-spooly-backups
 ```
 
 Das Backup nutzt `sqlite3 ".backup"` (konsistent bei WAL) und behält standardmässig die letzten 10 Backups. Standardmässig wird ausserhalb von `/opt/my-little-spooly/` gesichert, damit `deploy.sh --delete` Backups nicht löscht (zusätzlich ist `backups/` im Deploy-Skript ausgeschlossen).
+
+### Wöchentlicher Backup-Timer (`systemd`)
+
+Die Unit-Dateien `my-little-spooly-backup.service` und `my-little-spooly-backup.timer` sind im Repo enthalten. Aktivierung auf dem Pi:
+
+```bash
+sudo cp /opt/my-little-spooly/my-little-spooly-backup.service /etc/systemd/system/
+sudo cp /opt/my-little-spooly/my-little-spooly-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now my-little-spooly-backup.timer
+```
+
+Status prüfen:
+
+```bash
+systemctl list-timers my-little-spooly-backup.timer --no-pager
+systemctl status my-little-spooly-backup.service --no-pager
+```
+
+Manueller Testlauf:
+
+```bash
+sudo systemctl start my-little-spooly-backup.service
+```
 
 ## Projektstatus
 

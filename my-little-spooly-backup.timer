@@ -1,0 +1,10 @@
+[Unit]
+Description=Run My Little Spooly SQLite backup weekly
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30:00
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Weekly SQLite backup for My Little Spooly
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=dietpi
+Group=dietpi
+WorkingDirectory=/opt/my-little-spooly
+ExecStart=/opt/my-little-spooly/tools/backup_db.sh
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
