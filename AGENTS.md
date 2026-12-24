@@ -1,8 +1,8 @@
-# AGENTS.md — MyLittleSpooly
+# AGENTS.md — My Little Spooly
 
 ## 1. Projektübersicht
 
-**MyLittleSpooly** ist ein leichtgewichtiger, vollständig lokaler Python-Agent zur Verbrauchs- und Restmengenverwaltung von Fremd-Filamenten (ohne Bambu-RFID-Chip, z. B. Elegoo, Sunlu) auf einem **Bambu Lab P1S**.
+**My Little Spooly** ist ein leichtgewichtiger, vollständig lokaler Python-Agent zur Verbrauchs- und Restmengenverwaltung von Fremd-Filamenten (ohne Bambu-RFID-Chip, z. B. Elegoo, Sunlu) auf einem **Bambu Lab P1S**.
 
 * **Ziel:** Exaktes, automatisches Abbuchen des tatsächlichen Slicer-Verbrauchs (`used_g`) pro Spule nach jedem Druck – inklusive Verwaltung, Nachwiegen, Warnungen und Steuerung per Telegram-Bot.
 * **Randbedingungen:**
@@ -41,7 +41,7 @@ rsync -avz --delete \
   --exclude '*.db' \
   --exclude '*.db-wal' \
   --exclude '*.db-shm' \
-  ./ <PI_USER>@<PI_HOST>:/opt/my-littly-spooly/
+  ./ <PI_USER>@<PI_HOST>:/opt/my-little-spooly/
 ```
 
 Vor jedem produktiven Sync nach strukturellen Änderungen zuerst mit `--dry-run` prüfen.
@@ -51,14 +51,14 @@ Vor jedem produktiven Sync nach strukturellen Änderungen zuerst mit `--dry-run`
 ## 4. Verzeichnisstruktur
 
 ```text
-my-littly-spooly/
+my-little-spooly/
 ├── AGENTS.md                 # Diese Datei
 ├── README.md                 # Setup- & Betriebsanleitung
 ├── .gitignore                # Muss .env, *.db*, .venv/, __pycache__/ ausschliessen
 ├── .env.example              # Dokumentierte Vorlage ohne echte Secrets
 ├── .env                      # Produktive Secrets (NIEMALS committen!)
 ├── requirements.txt          # paho-mqtt, python-telegram-bot, python-dotenv
-├── my-littly-spooly.service  # systemd-Unit (Restart=always, MemoryMax=120M)
+├── my-little-spooly.service  # systemd-Unit (Restart=always, MemoryMax=120M)
 ├── filament.db               # SQLite-Datenbank (nur auf Pi / lokal im Testbetrieb)
 ├── main.py                   # Einstiegspunkt, Zustandsautomat, Signal-Handling
 ├── config.py                 # Laden & Validieren von Umgebungsvariablen
@@ -85,18 +85,26 @@ my-littly-spooly/
 * **Publish-Topic (für `pushall`):** `device/<P1S_SERIAL>/request`
 * **Drosselung beachten:** `pushall` nur einmal beim Verbindungsaufbau (bzw. sparsam mit Cooldown) senden, da der P1S häufige Anfragen üblicherweise ignoriert oder drosselt.
 * **Relevante Felder:** `gcode_state`, `mc_percent`, `subtask_name`, `gcode_file`, `tray_now`, `ams_mapping`, `print_error`.
+* **Verifizierte Befunde (2026-12-24, `IDLE`-Snapshot):** MQTT-Verbindung/Subscribe/`pushall` funktionieren. `tray_now` lag nicht auf Top-Level vor; der aktive Slot lag unter `ams.tray_now` als String (z. B. `'255'`). `ams_mapping`, `subtask_name` und `gcode_file` waren im `IDLE`-Modus leer bzw. abwesend. Diese Felder müssen beim ersten `RUNNING`-Testdruck (`DRY_RUN=true`) gegen echte Live-Payloads verifiziert werden.
 * **Reconnect:** Exponentieller Backoff (z. B. 2 s bis max. 60 s).
 
 ### 5.2 Lokales FTPS (`.3mf` / `slice_info.config`)
+* **Status:** Teilweise gegen den realen P1S verifiziert (Read-only-Test am 2026-12-24). Grundpfad funktioniert; weitere Szenarien (laufender Druck, Mehrfarb, Abbruch, SD-Direktstart) bleiben offen.
 * **Host/Port:** `<P1S_IP>:990` (**implizites TLS**, nicht explizites TLS über Port 21)
 * **Authentifizierung:** User `bblp`, Passwort = `P1S_ACCESS_CODE`
+* **Verifizierte Befunde (2026-12-24):**
+  * Implicit FTPS + Login + `PROT P` + Download mit TLS-Session-Reuse funktionieren.
+  * Im geprüften Fall: `/` leer, `.3mf`-Dateien unter `/cache/` gefunden (beide Pfade weiterhin prüfen).
+  * `slice_info.config` lag unter `Metadata/slice_info.config`.
+  * Stichprobe `pa_line_calib_mode.3mf` (Kalibrierdatei): `used_for_object="false"`, `color=""`, `tray_info_idx=""` (nicht wie ein normaler Druckauftrag behandeln).
+  * Beobachtete `<filament>`-Attribute (Stichprobe): `id`, `tray_info_idx`, `type`, `color`, `used_m`, `used_g`, `used_for_object`, `used_for_support`, `group_id`, `nozzle_diameter`, `volume_type`.
 * **Pflicht-Eigenheiten:**
   1. **Implicit TLS + TLS-Session-Reuse:** Steuer- und Datenkanal müssen die TLS-Session teilen (`ssl`-Session des Control-Sockets in `ntransfercmd()` übergeben).
   2. **Verbindung sofort schliessen:** Der P1S akzeptiert nur sehr wenige parallele FTPS-Verbindungen. Download → `quit()` / `close()` im `finally`-Block.
-  3. **Dateipfad prüfen:** `.3mf`-Dateien liegen je nach Startart meist unter `/` oder `/cache/` auf der SD-Karte. Beide Pfade gezielt prüfen.
+  3. **Dateipfad prüfen:** `.3mf` je nach Startart unter `/` oder `/cache/` (oder potenziell weiteren Pfaden) suchen; Trefferpfad im Log festhalten.
   4. **Speicherschonend lesen:** Datei per Stream in ein temporäres File unter `/tmp` schreiben, mit `zipfile` ausschliesslich `Metadata/slice_info.config` extrahieren, XML via `xml.etree.ElementTree` parsen, temporäre `.3mf` sofort im `finally`-Block löschen.
   5. **Kein Blockieren des Event-Loops:** FTPS-Operationen im `asyncio`-Betrieb über `asyncio.to_thread()` auslagern.
-* **Parser-Annahme:** Relevante Werte (`id`, `used_g`, `type`, `color`) stehen in `<filament>`-Tags von `Metadata/slice_info.config`. Exakte Attributnamen in `tools/test_p1s_conn.py` anhand einer realen P1S-`.3mf` verifizieren.
+* **Parser-Annahme (defensiv):** Relevante Werte stehen in `<filament>`-Tags innerhalb von `<plate>`-Elementen in `Metadata/slice_info.config`. Parser muss `plate`-Elemente nach `index` filtern können (Multi-Plate-Dateien), fehlende/leere Attribute robust behandeln, Einträge ohne `used_g` oder mit `used_g <= 0` ignorieren und unbekannte Attribute nicht als Fehler behandeln. Exakte Semantik weiterer Felder bleibt bis zu zusätzlichen Real-Fixtures vorläufig.
 
 ### 5.3 Zustandsautomat & Buchungslogik
 Statusübergänge pro Druckjob: `IDLE` → `RUNNING` → `FINISH` | `FAILED` → `BOOKED` (oder `IGNORED`).
@@ -227,11 +235,11 @@ DRY_RUN=false
 
 ## 10. Start-Reihenfolge (Meilensteine)
 
-1. **Grundgerüst:** `config.py`, `.env.example`, `requirements.txt`, `db.py`, `my-littly-spooly.service`.
+1. **Grundgerüst:** `config.py`, `.env.example`, `requirements.txt`, `db.py`, `my-little-spooly.service`.
 2. **Hardware-Check:** `tools/test_p1s_conn.py` gegen den echten P1S laufen lassen; reale MQTT-Payloads und `slice_info.config` prüfen (und Muster anonymisiert als Test-Fixture unter `tests/fixtures/` ablegen).
 3. **Kernlogik:** `bambu_ftps.py`, `bambu_mqtt.py`, Zustandsautomat in `main.py` inklusive `DRY_RUN=true` und Unit-Tests.
 4. **Telegram-Bot:** `bot.py` mit Auth-Filter, allen Befehlen und Inline-Abfragen für Abbrüche / unklare Slot-Mappings.
-5. **Deployment:** `rsync` auf den Pi, `venv` einrichten, `systemd`-Unit aktivieren und per `journalctl -u my-littly-spooly -f` überwachen.
+5. **Deployment:** `rsync` auf den Pi, `venv` einrichten, `systemd`-Unit aktivieren und per `journalctl -u my-little-spooly -f` überwachen.
 
 ---
 
@@ -239,14 +247,14 @@ DRY_RUN=false
 
 ```bash
 # Status prüfen
-sudo systemctl status my-littly-spooly
+sudo systemctl status my-little-spooly
 
 # Live-Logs verfolgen
-journalctl -u my-littly-spooly -f
+journalctl -u my-little-spooly -f
 
 # Neustart nach rsync-Update
-sudo systemctl restart my-littly-spooly
+sudo systemctl restart my-little-spooly
 
 # Schnelles DB-Backup (konsistent auch bei WAL-Mode)
-sqlite3 /opt/my-littly-spooly/filament.db ".backup '/tmp/filament_backup.db'"
+sqlite3 /opt/my-little-spooly/filament.db ".backup '/tmp/filament_backup.db'"
 ```
