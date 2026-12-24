@@ -124,6 +124,37 @@ def find_3mf_candidates(client: BambuImplicitFTPS, directories: tuple[str, ...] 
     return unique
 
 
+def _normalize_name_for_match(name: str) -> str:
+    base = (name or "").strip().replace("\\", "/").split("/")[-1].lower()
+    if base.endswith(".gcode.3mf"):
+        base = base[: -len(".gcode.3mf")] + ".3mf"
+    return base
+
+
+def resolve_remote_3mf_path(client: BambuImplicitFTPS, requested_path: str) -> str:
+    """Resolve a requested .3mf path against printer listings for robust matching."""
+    requested = requested_path.strip()
+    if not requested:
+        return requested
+    requested_norm = _normalize_name_for_match(requested)
+    requested_base = requested.replace("\\", "/").split("/")[-1]
+
+    candidates = find_3mf_candidates(client, ("/cache", "/"))
+    # Exact path match first.
+    for item in candidates:
+        if item["path"] == requested:
+            return requested
+    # Case-insensitive base name / .gcode.3mf normalization.
+    for item in candidates:
+        if _normalize_name_for_match(item["name"]) == requested_norm:
+            return item["path"]
+    # Fallback: endswith base name (for odd prefixes).
+    for item in candidates:
+        if item["name"].lower() == requested_base.lower():
+            return item["path"]
+    return requested
+
+
 def download_slice_info_xml(
     *,
     host: str,
@@ -139,9 +170,20 @@ def download_slice_info_xml(
         client.connect(host=host, port=port, timeout=timeout)
         client.login("bblp", access_code)
         client.prot_p()
+        resolved_path = resolve_remote_3mf_path(client, remote_3mf_path)
+        if resolved_path != remote_3mf_path:
+            LOGGER.info("Resolved remote 3mf path to listed file: %s", resolved_path)
         with tempfile.NamedTemporaryFile(suffix=".3mf", dir="/tmp", delete=False) as tmp:
             tmp_path = Path(tmp.name)
-        client.download_file(remote_3mf_path, tmp_path)
+        try:
+            client.download_file(resolved_path, tmp_path)
+        except Exception:
+            # Fallback: try original path once if resolution changed nothing useful.
+            if resolved_path != remote_3mf_path:
+                client.download_file(remote_3mf_path, tmp_path)
+            else:
+                # Try resolving again by listing (already did) then raise.
+                raise
         with zipfile.ZipFile(tmp_path) as zf:
             with zf.open("Metadata/slice_info.config") as xml_file:
                 return xml_file.read().decode("utf-8")

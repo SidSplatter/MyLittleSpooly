@@ -5,11 +5,15 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=dietpi
+Group=dietpi
 WorkingDirectory=/opt/my-little-spooly
 ExecStart=/opt/my-little-spooly/.venv/bin/python /opt/my-little-spooly/main.py
 Restart=always
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1
+NoNewPrivileges=true
+PrivateTmp=true
 # Optional: load secrets/settings from .env in WorkingDirectory via app config.
 # Protect sensitive files on the Pi with filesystem permissions.
 MemoryMax=120M

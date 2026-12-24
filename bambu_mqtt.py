@@ -129,11 +129,30 @@ class BambuMqttClient:
         LOGGER.info("Sent pushall request")
         return True
 
+    def _reason_code_from_args(self, *args: Any, **kwargs: Any) -> Any:
+        """Extract reason code across paho-mqtt v1/v2 callback signatures."""
+        if "reason_code" in kwargs:
+            return kwargs["reason_code"]
+        if len(args) == 1:
+            return args[0]
+        if len(args) >= 2:
+            # v2 connect: (flags, reason_code, properties)
+            # v2 disconnect: (disconnect_flags, reason_code, properties)
+            # v1 connect: (flags, rc)
+            return args[1]
+        return None
+
+    def _is_success_reason(self, rc: Any) -> bool:
+        if rc == 0:
+            return True
+        if getattr(rc, "is_failure", None) is False:
+            return True
+        return getattr(rc, "value", None) == 0
+
     # Callback signatures differ between v1/v2; accept *args/**kwargs defensively.
     def _on_connect(self, client: mqtt.Client, userdata: Any, *args: Any, **kwargs: Any) -> None:
-        rc = args[0] if args else kwargs.get("reason_code")
-        ok = rc == 0 or getattr(rc, "value", None) == 0
-        if not ok:
+        rc = self._reason_code_from_args(*args, **kwargs)
+        if not self._is_success_reason(rc):
             LOGGER.warning("MQTT connect failed (rc=%s)", rc)
             self._connected_event.clear()
             return
@@ -144,7 +163,7 @@ class BambuMqttClient:
         self.request_pushall(force=False)
 
     def _on_disconnect(self, client: mqtt.Client, userdata: Any, *args: Any, **kwargs: Any) -> None:
-        rc = args[0] if args else kwargs.get("reason_code")
+        rc = self._reason_code_from_args(*args, **kwargs)
         self._connected_event.clear()
         if self._stop_event.is_set():
             LOGGER.info("MQTT disconnected (stop requested)")

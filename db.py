@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS usage_log (
 );
 """
 
+SCHEMA_VERSION = 1
+
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -67,6 +69,11 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
+    current = conn.execute("PRAGMA user_version;").fetchone()[0]
+    if int(current) == 0:
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
+    elif int(current) > SCHEMA_VERSION:
+        raise RuntimeError(f"Database schema version {current} is newer than supported {SCHEMA_VERSION}")
     conn.commit()
 
 
@@ -246,6 +253,18 @@ def book_usage(
             """,
             (spool_id, job_key, float(delta_g), source, note, utc_now_iso()),
         )
+        updated = conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,)).fetchone()
+        assert updated is not None
+        return dict(updated)
+
+
+def set_tare_g(conn: sqlite3.Connection, *, spool_id: int, tare_g: float) -> dict[str, Any]:
+    """Set or correct tare weight for a spool."""
+    with transaction(conn):
+        spool = conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,)).fetchone()
+        if spool is None:
+            raise ValueError(f"Spool {spool_id} not found")
+        conn.execute("UPDATE spools SET tare_g = ? WHERE id = ?", (float(tare_g), spool_id))
         updated = conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,)).fetchone()
         assert updated is not None
         return dict(updated)

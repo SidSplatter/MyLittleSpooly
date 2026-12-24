@@ -1,3 +1,3 @@
-paho-mqtt
-python-dotenv
-python-telegram-bot
+paho-mqtt==2.2.0
+python-dotenv==1.2.4
+python-telegram-bot==22.8
